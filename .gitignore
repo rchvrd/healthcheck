@@ -1,0 +1,20 @@
+.terraform/
+.terraform.tfstate.lock.info
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfplan.*
+tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+*.tfvars.json
+.terraformrc
+terraform.rc
+
+# Lambda build artifacts (rebuilt from lambda_src/ on every plan/apply)
+.build/
+*.zip
