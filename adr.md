@@ -121,6 +121,20 @@ Separately, `terraform apply` also hit `kms:Encrypt` missing from the deploy rol
 
 ## ADR-010: VPC bonus explicitly deferred
 
-**Status:** Deferred, out of scope for now
+**Status:** Skipped, out of scope for now
+
+---
+
+---
+
+## ADR-011: REST API instead of HTTP API for API Gateway
+
+**Status:** Implemented
+
+**Context:** Per [AWS's REST-vs-HTTP API comparison](https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-vs-rest.html), HTTP APIs (v2) do **not** support API keys/usage plans or request validation models — both are REST-API-only features, and both map to bonus requirements ("API Gateway ensures invalid requests cannot reach Lambda" and "authentication via API key").
+
+**Decision:** Use REST API (`aws_api_gateway_rest_api`) instead of the simpler HTTP API, specifically to get these two bonus features natively rather than hand-rolling them (e.g., via a Lambda authorizer). Request validation applies to both `GET` and `POST` on `/health` (validation is not conditioned on method), matching the task's unconditional wording for the `payload` check.
+
+**Reference:** [modules/health-check-service/api_gateway.tf](modules/health-check-service/api_gateway.tf) — model/validator lines 12-33, methods/integrations lines 35-59, usage plan + API key lines 95-118
 
 ---
