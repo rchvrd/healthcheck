@@ -1,0 +1,5 @@
+# No third-party runtime dependencies: the handler only uses the standard library plus
+# boto3/botocore, which the Lambda Python runtime already provides and should not be bundled
+# in the deployment package. Kept as a real (if currently empty) manifest so the CI dependency
+# scan (pip-audit) has something to check, rather than being skipped entirely, and so adding a
+# real dependency later is caught by the scan automatically.

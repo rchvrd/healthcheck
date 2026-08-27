@@ -116,3 +116,11 @@ Separately, `terraform apply` also hit `kms:Encrypt` missing from the deploy rol
 - [iam/deploy_policy.tf](iam/deploy_policy.tf): added `kms:Encrypt` to `ManageKmsKeyLifecycle`; simplified `TagApiGatewayResources` to a flat `/tags/*` resource.
 
 **Reference:** [modules/health-check-service/kms.tf](modules/health-check-service/kms.tf), [iam/deploy_policy.tf](iam/deploy_policy.tf)
+
+---
+
+## ADR-010: VPC bonus explicitly deferred
+
+**Status:** Deferred, out of scope for now
+
+---
