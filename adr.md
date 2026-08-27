@@ -66,3 +66,53 @@ Log of the decisions made while building the Terraform + CI/CD solution.
 **Reference:** [bootstrap/versions.tf lines 1-9](bootstrap/versions.tf#L1-L9)
 
 ---
+
+## ADR-006: Per-environment naming convention
+
+**Status:** Implemented
+
+**Decision:** All application resources are named `${var.environment}-<resource>`, e.g. `staging-health-check-function`, `prod-requests-db`, per the task's required convention.
+
+**Reference:** [modules/health-check-service/locals.tf lines 1-13](modules/health-check-service/locals.tf#L1-L13)
+
+---
+
+## ADR-007: Per-environment customer-managed KMS key
+
+**Status:** Implemented
+
+**Context:** The core requirement only mandates DynamoDB SSE (satisfied by the AWS-owned default key). Using a customer-managed key (CMK) instead upgrades that mandatory requirement to also satisfy the "[sec] Customer Managed Key in KMS" bonus, at the cost of one extra resource per environment.
+
+**Decision:** One CMK per environment (not shared across `staging`/`prod`, so a compromised staging key can't affect prod data), created in `modules/health-check-service/`, used for the DynamoDB table, the Lambda's CloudWatch log group, and the Lambda's environment variables. The key policy grants the account root full control (so IAM policies can delegate to the Lambda role without also listing it in the key policy) plus the `dynamodb.amazonaws.com`/`logs.<region>.amazonaws.com` service principals — granting the Lambda role directly in the key policy as well would create a circular resource dependency between the key and the role.
+
+**Reference:** [modules/health-check-service/kms.tf](modules/health-check-service/kms.tf); consumed by [modules/health-check-service/dynamodb.tf line 13](modules/health-check-service/dynamodb.tf#L13), [modules/health-check-service/lambda.tf line 10](modules/health-check-service/lambda.tf#L10) and line 20, [modules/health-check-service/iam.tf lines 38-42](modules/health-check-service/iam.tf#L38-L42)
+
+---
+
+## ADR-008: CloudWatch Logs KMS statement needed `kms:Encrypt`/`kms:ReEncrypt*` explicitly
+
+**Status:** Implemented (bug fix)
+
+**Context:** `terraform apply` failed consistently (reproduced identically via plain `aws logs create-log-group` CLI, ruling out a Terraform-specific issue) with `AccessDeniedException: The specified KMS key does not exist or is not allowed to be used`, even though the key was `Enabled`, its live policy exactly matched the intended Terraform config, and the caller (account root) already had unconditional `kms:*` on the key. The deployed `AllowCloudWatchLogsServiceUsage` statement only granted `kms:GenerateDataKey*`, `kms:DescribeKey`, `kms:Decrypt`, `kms:CreateGrant` — modeled by analogy on the DynamoDB statement rather than verified against AWS's own documented example for this specific service.
+
+**Decision:** Compared action-by-action against [AWS's CloudWatch Logs KMS encryption guide](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/encrypt-log-data-kms.html), which explicitly includes `kms:Encrypt` and `kms:ReEncrypt*` for the `logs.<region>.amazonaws.com` principal — both were missing. Added them, verified the fix directly via `aws kms put-key-policy` + `aws logs create-log-group` before touching Terraform state, then reverted the manual test resource so Terraform creates it cleanly.
+
+**Consequences:** A reminder that "this worked for a similar AWS service" isn't a substitute for checking the specific service's documented minimum grant — different AWS services that share the same KMS integration pattern (envelope encryption via grants) don't necessarily need identical action sets.
+
+**Reference:** [modules/health-check-service/kms.tf lines 45-63](modules/health-check-service/kms.tf#L45-L63)
+
+---
+
+## ADR-009: KMS alias management requires the key's own resource policy, not just an identity policy
+
+**Status:** Implemented (bug fix)
+
+**Context:** The apigateway-tags and `kms:CreateAlias` denials from ADR-021 recurred on a subsequent attempt with a real time gap, ruling out propagation lag. AWS's own `CreateAlias` API documentation states the required permissions explicitly: `kms:CreateAlias` **on the alias (IAM policy)** *and* `kms:CreateAlias` **on the KMS key (key policy)** — a dual requirement, unlike ordinary cryptographic actions (`Decrypt`/`GenerateDataKey`), which work via the key's root-delegation statement alone (confirmed already working for the Lambda execution role). No such dual requirement exists for API Gateway's `TagResource` per its API docs, so that denial is attributed to the specific nested-ARN resource pattern (`/tags/arn:...:/restapis/*`) tripping up API Gateway's own authorization layer, despite matching character-for-character and the IAM policy simulator confirming it as `allowed` — a flatter `/tags/*` pattern was substituted instead of continuing to chase the exact nesting.
+
+Separately, `terraform apply` also hit `kms:Encrypt` missing from the deploy role — needed for Lambda to encrypt its environment variables using the CMK at function-creation time (a permission the deploy role needs directly, distinct from the Lambda execution role's own `kms:Decrypt`/`GenerateDataKey`).
+
+**Decision:**
+- [modules/health-check-service/kms.tf](modules/health-check-service/kms.tf): added a new key-policy statement granting `kms:CreateAlias`/`UpdateAlias`/`DeleteAlias` directly to the deploy role, referenced by naming convention (`${var.environment}-deploy-role`) rather than a cross-directory state lookup — consistent with the deliberate `app`/`iam` decoupling in ADR-006.
+- [iam/deploy_policy.tf](iam/deploy_policy.tf): added `kms:Encrypt` to `ManageKmsKeyLifecycle`; simplified `TagApiGatewayResources` to a flat `/tags/*` resource.
+
+**Reference:** [modules/health-check-service/kms.tf](modules/health-check-service/kms.tf), [iam/deploy_policy.tf](iam/deploy_policy.tf)
