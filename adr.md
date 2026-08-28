@@ -89,45 +89,26 @@ Log of the decisions made while building the Terraform + CI/CD solution.
 
 ---
 
-## ADR-008: CloudWatch Logs KMS statement needed `kms:Encrypt`/`kms:ReEncrypt*` explicitly
+## ADR-008: KMS alias management requires the key's own resource policy, not just an identity policy
 
 **Status:** Implemented (bug fix)
 
-**Context:** `terraform apply` failed consistently (reproduced identically via plain `aws logs create-log-group` CLI, ruling out a Terraform-specific issue) with `AccessDeniedException: The specified KMS key does not exist or is not allowed to be used`, even though the key was `Enabled`, its live policy exactly matched the intended Terraform config, and the caller (account root) already had unconditional `kms:*` on the key. The deployed `AllowCloudWatchLogsServiceUsage` statement only granted `kms:GenerateDataKey*`, `kms:DescribeKey`, `kms:Decrypt`, `kms:CreateGrant` — modeled by analogy on the DynamoDB statement rather than verified against AWS's own documented example for this specific service.
-
-**Decision:** Compared action-by-action against [AWS's CloudWatch Logs KMS encryption guide](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/encrypt-log-data-kms.html), which explicitly includes `kms:Encrypt` and `kms:ReEncrypt*` for the `logs.<region>.amazonaws.com` principal — both were missing. Added them, verified the fix directly via `aws kms put-key-policy` + `aws logs create-log-group` before touching Terraform state, then reverted the manual test resource so Terraform creates it cleanly.
-
-**Consequences:** A reminder that "this worked for a similar AWS service" isn't a substitute for checking the specific service's documented minimum grant — different AWS services that share the same KMS integration pattern (envelope encryption via grants) don't necessarily need identical action sets.
-
-**Reference:** [modules/health-check-service/kms.tf lines 45-63](modules/health-check-service/kms.tf#L45-L63)
-
----
-
-## ADR-009: KMS alias management requires the key's own resource policy, not just an identity policy
-
-**Status:** Implemented (bug fix)
-
-**Context:** The apigateway-tags and `kms:CreateAlias` denials from ADR-021 recurred on a subsequent attempt with a real time gap, ruling out propagation lag. AWS's own `CreateAlias` API documentation states the required permissions explicitly: `kms:CreateAlias` **on the alias (IAM policy)** *and* `kms:CreateAlias` **on the KMS key (key policy)** — a dual requirement, unlike ordinary cryptographic actions (`Decrypt`/`GenerateDataKey`), which work via the key's root-delegation statement alone (confirmed already working for the Lambda execution role). No such dual requirement exists for API Gateway's `TagResource` per its API docs, so that denial is attributed to the specific nested-ARN resource pattern (`/tags/arn:...:/restapis/*`) tripping up API Gateway's own authorization layer, despite matching character-for-character and the IAM policy simulator confirming it as `allowed` — a flatter `/tags/*` pattern was substituted instead of continuing to chase the exact nesting.
-
-Separately, `terraform apply` also hit `kms:Encrypt` missing from the deploy role — needed for Lambda to encrypt its environment variables using the CMK at function-creation time (a permission the deploy role needs directly, distinct from the Lambda execution role's own `kms:Decrypt`/`GenerateDataKey`).
+**Context:** AWS's own `CreateAlias` API documentation states the required permissions explicitly: `kms:CreateAlias` **on the alias (IAM policy)** *and* `kms:CreateAlias` **on the KMS key (key policy)** — a dual requirement, unlike ordinary cryptographic actions (`Decrypt`/`GenerateDataKey`), which work via the key's root-delegation statement alone (confirmed already working for the Lambda execution role). No such dual requirement exists for API Gateway's `TagResource` per its API docs, so that denial is attributed to the specific nested-ARN resource pattern (`/tags/arn:...:/restapis/*`) tripping up API Gateway's own authorization layer, despite matching character-for-character and the IAM policy simulator confirming it as `allowed` — a flatter `/tags/*` pattern was substituted instead of continuing to chase the exact nesting.
 
 **Decision:**
 - [modules/health-check-service/kms.tf](modules/health-check-service/kms.tf): added a new key-policy statement granting `kms:CreateAlias`/`UpdateAlias`/`DeleteAlias` directly to the deploy role, referenced by naming convention (`${var.environment}-deploy-role`) rather than a cross-directory state lookup — consistent with the deliberate `app`/`iam` decoupling in ADR-006.
-- [iam/deploy_policy.tf](iam/deploy_policy.tf): added `kms:Encrypt` to `ManageKmsKeyLifecycle`; simplified `TagApiGatewayResources` to a flat `/tags/*` resource.
 
 **Reference:** [modules/health-check-service/kms.tf](modules/health-check-service/kms.tf), [iam/deploy_policy.tf](iam/deploy_policy.tf)
 
 ---
 
-## ADR-010: VPC bonus explicitly deferred
+## ADR-009: VPC bonus explicitly deferred
 
 **Status:** Skipped, out of scope for now
 
 ---
 
----
-
-## ADR-011: REST API instead of HTTP API for API Gateway
+## ADR-010: REST API instead of HTTP API for API Gateway
 
 **Status:** Implemented
 
