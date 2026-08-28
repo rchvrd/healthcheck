@@ -16,15 +16,15 @@ data "aws_iam_policy_document" "deploy_trust" {
       values   = ["sts.amazonaws.com"]
     }
 
-    # Accepts every sub-claim shape this environment's own jobs legitimately present (see
-    # adr.md ADR-018) — declaring `environment:` on a job changes its token's sub shape from
+    # Accepts every sub-claim shape this environment's own jobs legitimately present -
+    # declaring `environment:` on a job changes its token's sub shape from
     # "ref:refs/heads/main" to "environment:<name>", so a role used by both a gated and an
     # ungated job needs to trust both shapes, not just one.
     #
     # Uses the exact subject-claim prefix from GitHub's OIDC configuration page rather than
     # constructing "repo:org/repo" ourselves, because this repo has immutable subject claims
     # enabled: the real sub claim embeds numeric owner/repo IDs (repo:org@id/repo@id), which
-    # aren't derivable from the org/repo names alone (see adr.md ADR-017).
+    # aren't derivable from the org/repo names alone.
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"

@@ -1,8 +1,7 @@
 # Least-privilege policy for each environment's deploy role. Resources are scoped to an exact
 # ARN wherever the name is predictable (DynamoDB, Lambda, the Lambda execution role, its log
 # group). Two services have AWS-assigned IDs that don't exist until created (KMS keys, API
-# Gateway REST APIs) — see adr.md ADR-013/ADR-015 for why those use the tightest scoping actually
-# achievable rather than a blanket "*".
+# Gateway REST APIs).
 data "aws_iam_policy_document" "deploy" {
   for_each = local.environments
 
@@ -100,8 +99,8 @@ data "aws_iam_policy_document" "deploy" {
       "logs:AssociateKmsKey",
     ]
     # Group-level actions (tagging in particular) address the bare group ARN, while
-    # CreateLogStream/PutLogEvents (granted to the *Lambda* role, not this one, in app/iam.tf)
-    # need the ":*" suffix for streams within the group — both forms are included here since
+    # CreateLogStream/PutLogEvents (granted to the *Lambda* role, not this one, in modules/health-check-service/iam.tf)
+    # need the ":*" suffix for streams within the group - both forms are included here since
     # different CloudWatch Logs actions are inconsistent about which one they expect.
     resources = [
       "arn:aws:logs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${each.key}-health-check-function",
@@ -120,8 +119,8 @@ data "aws_iam_policy_document" "deploy" {
     resources = ["arn:aws:logs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:log-group:*"]
   }
 
-  # kms:CreateKey has no resource-level scoping in AWS's IAM model — this is the one true,
-  # AWS-documented mandatory wildcard in this policy (adr.md ADR-013). The RequestTag condition
+  # kms:CreateKey has no resource-level scoping in AWS's IAM model - this is the one true,
+  # AWS-documented mandatory wildcard in this policy. The RequestTag condition
   # at least ensures newly created keys are tagged for this environment.
   statement {
     sid       = "CreateKmsKey"
@@ -139,9 +138,9 @@ data "aws_iam_policy_document" "deploy" {
   # Every other KMS action scoped to the key itself is restricted to "any key in this
   # account/region" (tighter than "*") plus a resource-tag condition, since the key's ID isn't
   # known until CreateKey runs. kms:CreateGrant/RevokeGrant/ListGrants are what let the *calling
-  # identity* (this role) authorize the DynamoDB service to actually use the key — separate from,
+  # identity* (this role) authorize the DynamoDB service to actually use the key - separate from,
   # and in addition to, the service-principal statement already granted in the key's own resource
-  # policy (app/kms.tf).
+  # policy (modules/health-check-service/kms.tf).
   statement {
     sid    = "ManageKmsKeyLifecycle"
     effect = "Allow"
@@ -170,7 +169,7 @@ data "aws_iam_policy_document" "deploy" {
     }
   }
 
-  # kms:ListAliases is another list-style operation, like logs:DescribeLogGroups above — AWS's
+  # kms:ListAliases is another list-style operation, like logs:DescribeLogGroups above - AWS's
   # own error output names the resource as literally "*", confirming it doesn't support scoping
   # to one alias the way CreateAlias/DeleteAlias do.
   statement {
@@ -181,7 +180,7 @@ data "aws_iam_policy_document" "deploy" {
   }
 
   # Alias actions target an *alias* ARN, a different KMS resource type than the key itself, so
-  # they need their own resources list rather than sharing the key/* one above — aliases aren't
+  # they need their own resources list rather than sharing the key/* one above - aliases aren't
   # taggable, so the ResourceTag condition doesn't apply here.
   statement {
     sid    = "ManageKmsAlias"
@@ -194,7 +193,7 @@ data "aws_iam_policy_document" "deploy" {
     resources = ["arn:aws:kms:${var.aws_region}:${data.aws_caller_identity.current.account_id}:alias/${each.key}-health-check-key"]
   }
 
-  # The REST API collection endpoint is fixed and known in advance — no wildcard needed here at all.
+  # The REST API collection endpoint is fixed and known in advance - no wildcard needed here at all.
   statement {
     sid       = "CreateRestApi"
     effect    = "Allow"
@@ -244,9 +243,9 @@ data "aws_iam_policy_document" "deploy" {
   # Tagging is a separate ARN namespace (/tags/<url-encoded target arn>) from the resources being
   # tagged, so it needs its own statement rather than being covered by the /restapis/* or
   # /apikeys/* grants above. Uses a flat /tags/* wildcard rather than nesting the exact target ARN
-  # pattern — the nested form (/tags/arn:...:/restapis/*) matched the denied resource in AWS's own
+  # pattern - the nested form (/tags/arn:...:/restapis/*) matched the denied resource in AWS's own
   # error output character-for-character and the IAM policy simulator confirmed it as allowed, yet
-  # the live API Gateway calls still denied it across multiple attempts (see adr.md ADR-022) — a
+  # the live API Gateway calls still denied it across multiple attempts - a
   # simpler, flatter pattern avoids whatever is tripping up API Gateway's own authorization layer.
   statement {
     sid    = "TagApiGatewayResources"

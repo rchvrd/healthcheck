@@ -2,9 +2,7 @@ name: Terraform Deploy
 
 # Runs on merge to main. Staging deploys automatically; prod is split into an ungated plan job
 # (so the reviewer sees a real diff) and a separately gated apply job (environment: prod requires
-# a manual approval, configured once in repo Settings -> Environments -> prod). See adr.md
-# ADR-016 for why plan/apply had to be split this way and why the deploy roles trust "ref:
-# refs/heads/main" rather than the GitHub Environment claim.
+# a manual approval, configured once in repo Settings -> Environments -> prod). 
 on:
   push:
     branches: [main]
@@ -12,9 +10,9 @@ on:
       - "environments/**"
       - "modules/**"
   # Lets this be re-triggered against the current main without depending on a push that happens
-  # to touch environments/** or modules/** — a fix to this workflow file itself, for example, is
+  # to touch environments/** or modules/** - a fix to this workflow file itself, for example, is
   # outside that path filter and would otherwise only be testable via "re-run", which reuses the
-  # OLD commit's workflow definition, not the latest one (see adr.md ADR-026).
+  # OLD commit's workflow definition, not the latest one
   workflow_dispatch: {}
 
 permissions:
@@ -132,7 +130,7 @@ jobs:
       - name: Publish plan to job summary
         run: |
           {
-            echo "### Prod plan — review here before approving the apply-prod job below"
+            echo "### Prod plan - review here before approving the apply-prod job below"
             echo '```'
             terraform show -no-color tfplan
             echo '```'
@@ -142,11 +140,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: prod-tfplan
-          # .build/ (the Lambda zip archive_file produces) must travel with the plan file —
+          # .build/ (the Lambda zip archive_file produces) must travel with the plan file -
           # apply-prod runs on a fresh runner and the saved plan only records the zip's path/hash,
-          # not its bytes (see adr.md ADR-025). include-hidden-files is required because .build/
-          # is a dot-prefixed directory, which upload-artifact silently excludes by default
-          # regardless of being listed in `path` (see adr.md ADR-027).
+          # not its bytes. 
+          # include-hidden-files is required because .build/ is a dot-prefixed directory, which
+          # upload-artifact silently excludes by default regardless of being listed in `path`.
           include-hidden-files: true
           path: |
             environments/prod/tfplan

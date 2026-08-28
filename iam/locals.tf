@@ -6,8 +6,8 @@ locals {
 
   # The OIDC sub-claim shape each deploy role's job actually presents. deploy-staging declares
   # `environment: staging` and apply-prod declares `environment: prod`, and declaring an
-  # environment replaces the branch-ref shape with the environment shape entirely (see adr.md
-  # ADR-018) — so only the environment-based shape is ever presented here. plan-prod is the only
+  # environment replaces the branch-ref shape with the environment shape entirely - so only the
+  # environment-based shape is ever presented here. plan-prod is the only
   # ungated, ref-shaped job, and it now trusts the separate prod-plan-role (plan_role.tf) instead.
   deploy_trust_sub_suffixes = {
     staging = ["environment:staging"]

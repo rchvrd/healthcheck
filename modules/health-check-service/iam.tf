@@ -26,7 +26,7 @@ data "aws_iam_policy_document" "lambda_execution" {
       "logs:PutLogEvents",
     ]
     # Trailing :* is required because log streams are created dynamically per invocation
-    # and can't be named/scoped in advance — not a broad wildcard, just this one log group.
+    # and can't be named/scoped in advance - not a broad wildcard, just this one log group.
     resources = [
       "arn:aws:logs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:log-group:${local.log_group_name}:*",
     ]

@@ -2,8 +2,7 @@ name: Terraform Plan (Static Checks)
 
 # Deliberately requests no AWS credentials at all: PR-triggered workflows never assume any
 # AWS role, closing off the entire "pwn request" credential-exposure category rather than just
-# scoping it down. The real, live plan runs only after merge (see terraform-deploy.yml). See
-# adr.md ADR-016.
+# scoping it down.
 on:
   pull_request:
     paths:
@@ -30,8 +29,6 @@ jobs:
       - name: Terraform fmt (whole repo)
         run: terraform fmt -check -recursive
 
-      # Each environment is its own root config now (separate backend, no shared "app/" root),
-      # so both need validating independently rather than just one.
       - name: Terraform init + validate (staging)
         working-directory: environments/staging
         run: |

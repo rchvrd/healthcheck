@@ -1,4 +1,4 @@
-# Read-only mirror of prod's statements in deploy_policy.tf — enough for `terraform plan` to
+# Read-only mirror of prod's statements in deploy_policy.tf - enough for `terraform plan` to
 # refresh state and compute a diff, with every Create/Update/Delete/Put/Tag action removed.
 # PassRole is omitted entirely: it's only ever needed at actual create/apply time.
 data "aws_iam_policy_document" "prod_plan" {
@@ -125,7 +125,7 @@ data "aws_iam_policy_document" "prod_plan" {
     resources = ["arn:aws:s3:::${local.tfstate_bucket}/environments/prod/terraform.tfstate"]
   }
 
-  # Lock file: still needs read/write/delete even for a "read-only" plan — use_lockfile-based
+  # Lock file: still needs read/write/delete even for a "read-only" plan - use_lockfile-based
   # locking works by creating and removing a `<key>.tflock` object for the duration of the
   # operation, regardless of whether the operation itself changes anything.
   statement {
