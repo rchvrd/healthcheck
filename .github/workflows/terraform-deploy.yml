@@ -1,0 +1,195 @@
+name: Terraform Deploy
+
+# Runs on merge to main. Staging deploys automatically; prod is split into an ungated plan job
+# (so the reviewer sees a real diff) and a separately gated apply job (environment: prod requires
+# a manual approval, configured once in repo Settings -> Environments -> prod). See adr.md
+# ADR-016 for why plan/apply had to be split this way and why the deploy roles trust "ref:
+# refs/heads/main" rather than the GitHub Environment claim.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "environments/**"
+      - "modules/**"
+  # Lets this be re-triggered against the current main without depending on a push that happens
+  # to touch environments/** or modules/** — a fix to this workflow file itself, for example, is
+  # outside that path filter and would otherwise only be testable via "re-run", which reuses the
+  # OLD commit's workflow definition, not the latest one (see adr.md ADR-026).
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-north-1
+  TF_VERSION: "1.15.9"
+
+jobs:
+  security-scan:
+    name: Security scan (Trivy + pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: IaC security scan (Trivy)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: environments
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          hide-progress: true
+
+      - name: Lambda dependency scan (pip-audit)
+        run: |
+          python3 -m pip install --quiet pip-audit
+          python3 -m pip_audit -r modules/health-check-service/lambda_src/requirements.txt
+
+  deploy-staging:
+    name: Deploy staging
+    needs: security-scan
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      id-token: write
+      contents: read
+    defaults:
+      run:
+        working-directory: environments/staging
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      # Pinned by commit SHA (matches GitHub's own OIDC documentation example) rather than a
+      # version tag, for supply-chain integrity on an action that hands out AWS credentials.
+      - name: Configure AWS credentials (staging-deploy-role)
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502
+        with:
+          role-to-assume: ${{ vars.STAGING_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform init
+        run: terraform init -input=false
+
+      - name: Terraform plan
+        run: terraform plan -input=false -var-file=staging.tfvars -out=tfplan
+
+      - name: Publish plan to job summary
+        run: |
+          {
+            echo "### Staging plan"
+            echo '```'
+            terraform show -no-color tfplan
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Terraform apply
+        run: terraform apply -input=false -auto-approve tfplan
+
+  plan-prod:
+    name: Plan prod (for review)
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    defaults:
+      run:
+        working-directory: environments/prod
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Configure AWS credentials (prod-plan-role, read-only)
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502
+        with:
+          role-to-assume: ${{ vars.PROD_PLAN_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform init
+        run: terraform init -input=false
+
+      - name: Terraform plan
+        run: terraform plan -input=false -var-file=prod.tfvars -out=tfplan
+
+      - name: Publish plan to job summary
+        run: |
+          {
+            echo "### Prod plan — review here before approving the apply-prod job below"
+            echo '```'
+            terraform show -no-color tfplan
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload plan artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prod-tfplan
+          # .build/ (the Lambda zip archive_file produces) must travel with the plan file —
+          # apply-prod runs on a fresh runner and the saved plan only records the zip's path/hash,
+          # not its bytes (see adr.md ADR-025). include-hidden-files is required because .build/
+          # is a dot-prefixed directory, which upload-artifact silently excludes by default
+          # regardless of being listed in `path` (see adr.md ADR-027).
+          include-hidden-files: true
+          path: |
+            environments/prod/tfplan
+            environments/prod/.build/
+          retention-days: 1
+
+  apply-prod:
+    name: Apply prod (requires approval)
+    needs: plan-prod
+    runs-on: ubuntu-latest
+    # The one and only gated job: this is what triggers GitHub's required-reviewer wait, and by
+    # this point the plan-prod job above has already posted the exact diff being approved.
+    environment: prod
+    permissions:
+      id-token: write
+      contents: read
+    defaults:
+      run:
+        working-directory: environments/prod
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Configure AWS credentials (prod-deploy-role)
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502
+        with:
+          role-to-assume: ${{ vars.PROD_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Terraform init
+        run: terraform init -input=false
+
+      - name: Download plan artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: prod-tfplan
+          path: environments/prod
+
+      - name: Terraform apply
+        run: terraform apply -input=false tfplan

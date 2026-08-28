@@ -139,3 +139,31 @@ Also applies in `modules/health-check-service/`: the KMS key policy's `Resource:
 **Reference:** [modules/health-check-service/kms.tf lines 20-22](modules/health-check-service/kms.tf#L20-L22); [iam/deploy_policy.tf](iam/deploy_policy.tf) — `CreateKmsKey` statement (true wildcard), `ManageKmsKeyLifecycle`/`CreateRestApi`/`ManageRestApiContents` statements (segment-scoped)
 
 ---
+
+## ADR-012: CI/CD plan/apply split — no live AWS credentials on pull requests
+
+**Status:** Implemented
+
+**Context:** Two ways were considered to give PRs visibility into infrastructure changes:
+- **Option A:** a third, read-only IAM role trusted via the `pull_request` OIDC claim, so every PR runs a live `terraform plan` against real AWS state and posts it automatically.
+- **Option B:** PRs run only static checks (`fmt`, `validate`, IaC security scan, dependency scan) with **no AWS credentials at all**; the real plan only runs after merge, immediately before the gated `prod` apply.
+
+Option A gives better PR-review UX (an automatic live diff on every push) but keeps a live AWS credential reachable from PR-triggered workflow runs indefinitely — even scoped to read-only actions, this is a real, known GitHub Actions risk category ("pwn request"-style abuse of `pull_request`-triggered workflows), not just a smaller version of the same risk. Read-only access can still leak information (e.g. `lambda:GetFunction` exposes a code-download URL) and is not immune to a future policy-scoping mistake (the project already hit one real IAM scoping bug this session — see ADR-014).
+
+**Decision:** Option B. PRs touching `environ/**` never assume any AWS role. This removes an entire class of risk rather than narrowing it, at the cost of reviewers only seeing a live plan after merge rather than during PR review.
+
+**Consequence — required a trust-policy change (supersedes part of ADR-015):** since the real plan now has to run *after* merge, and the reviewer must see it *before* approving apply, plan and apply have to be two separate jobs in the same workflow: an ungated `plan-prod` job (runs immediately) and a gated `apply-prod` job (`environment: prod`, `needs: plan-prod`). GitHub only stamps the OIDC token's `sub` claim with `environment:prod` when a job declares that environment — so the ungated `plan-prod` job's token would never match the old `environment:`-scoped trust condition. The fix ([iam/deploy_role.tf](iam/deploy_role.tf)) is to condition on the `ref` claim (`repo:<org>/<repo>:ref:refs/heads/main`) instead, which both jobs' tokens carry regardless of whether `environment:` is declared — matching AWS's own documented OIDC example pattern. The GitHub Environment approval gate is now enforced purely by the workflow's `environment: prod` key on the `apply-prod` job, fully decoupled from what the AWS trust policy checks.
+
+**Reference:** [iam/deploy_role.tf](iam/deploy_role.tf); [.github/workflows/terraform-plan.yml](.github/workflows/terraform-plan.yml); [.github/workflows/terraform-deploy.yml](.github/workflows/terraform-deploy.yml)
+
+---
+
+## ADR-013: Dedicated read-only role for the `plan-prod` job
+
+**Status:** Implemented
+
+**Context:** `plan-prod` (ADR-012) is ungated by design — it runs automatically so the reviewer sees a real diff before approving `apply-prod`. It was assuming `prod-deploy-role`, the same full read-write role `apply-prod` uses, purely to run `terraform plan`. That's broader than necessary: a plan is conceptually read-only, but the credential backing it was not, so a compromised or buggy plan step (a supply-chain issue in a pinned action or provider binary, for instance) could have actually changed prod.
+
+**Decision:** Added a dedicated `prod-plan-role` ([iam/plan_role.tf](iam/plan_role.tf), [iam/plan_policy.tf](iam/plan_policy.tf)) — same OIDC trust shape as `prod-deploy-role` (`ref:refs/heads/main` only, since `plan-prod` never declares `environment:`), but a read-only mirror of the deploy policy: every `Create`/`Update`/`Delete`/`Put`/`Tag` action removed, `iam:PassRole` omitted entirely (only needed at actual create time). One deliberate nuance in the state-backend permissions: the state file itself is read-only (`s3:GetObject` only), but the `.tflock` lock object still needs `GetObject`/`PutObject`/`DeleteObject` — `use_lockfile` locking requires creating and removing that object for the duration of any operation, including a plan.
+
+**Reference:** [iam/plan_role.tf](iam/plan_role.tf), [iam/plan_policy.tf](iam/plan_policy.tf), [iam/outputs.tf](iam/outputs.tf), [.github/workflows/terraform-deploy.yml](.github/workflows/terraform-deploy.yml)
