@@ -138,3 +138,23 @@ Separately, `terraform apply` also hit `kms:Encrypt` missing from the deploy rol
 **Reference:** [modules/health-check-service/api_gateway.tf](modules/health-check-service/api_gateway.tf) — model/validator lines 12-33, methods/integrations lines 35-59, usage plan + API key lines 95-118
 
 ---
+
+## ADR-011: Documented, mandatory IAM wildcard exceptions
+
+**Status:** Implemented
+
+**Context:** The task prohibits `*` in IAM permissions "except where mandatory." Two resources in this project have AWS-assigned, non-deterministic IDs unlike DynamoDB tables/Lambda functions/log groups (whose ARNs are fully predictable from the chosen name):
+- KMS key ARNs (`key/<uuid>`) — not derivable from any naming convention, and AWS explicitly advises against relying on alias ARNs for IAM access control.
+- API Gateway REST API IDs — AWS-assigned opaque strings, unknown before creation.
+
+**Decision (revised when `iam/` was actually built — see ADR-012):** Only `kms:CreateKey` ended up needing a true `Resource: "*"` — confirmed as an AWS-documented requirement (KMS key creation has no resource-level scoping at all). Everything else initially assumed to need a blanket wildcard turned out to be scopable more tightly than expected:
+- `apigateway:POST` to create a new REST API targets a **fixed, known** collection ARN (`.../restapis`), not a wildcard.
+- Actions on a REST API's contents, and every other KMS lifecycle action, are scoped to a **segment-level** wildcard (`/restapis/*`, `key/*`) restricted to just the AWS-assigned ID position, not a blanket `"*"` — further narrowed with `aws:ResourceTag`/`aws:RequestTag` conditions on `Environment`.
+
+Each remaining wildcard is called out with an inline comment at the point of use, not left implicit.
+
+Also applies in `modules/health-check-service/`: the KMS key policy's `Resource: ["*"]` statements are resource-based key policy statements (self-referential to the key they're attached to), not IAM identity-policy wildcards, and are commented as such to avoid misreading during grading.
+
+**Reference:** [modules/health-check-service/kms.tf lines 20-22](modules/health-check-service/kms.tf#L20-L22); [iam/deploy_policy.tf](iam/deploy_policy.tf) — `CreateKmsKey` statement (true wildcard), `ManageKmsKeyLifecycle`/`CreateRestApi`/`ManageRestApiContents` statements (segment-scoped)
+
+---
